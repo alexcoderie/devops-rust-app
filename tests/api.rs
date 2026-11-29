@@ -1,12 +1,13 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use router::create_router;
+use sqlx::PgPool;
 use std::collections::HashSet;
 use tower::util::ServiceExt;
 
-#[tokio::test]
-async fn root_returns_200() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn root_returns_200(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
         .await
@@ -15,9 +16,9 @@ async fn root_returns_200() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
-#[tokio::test]
-async fn health_returns_ok() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn health_returns_ok(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -36,9 +37,9 @@ async fn health_returns_ok() {
     assert_eq!(&body[..], b"ok");
 }
 
-#[tokio::test]
-async fn version_is_not_empty() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn version_is_not_empty(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -57,9 +58,9 @@ async fn version_is_not_empty() {
     assert!(!body.is_empty());
 }
 
-#[tokio::test]
-async fn unknown_route_returns_404() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn unknown_route_returns_404(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -73,9 +74,9 @@ async fn unknown_route_returns_404() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
-async fn echo_returns_message() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn echo_returns_message(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -94,9 +95,9 @@ async fn echo_returns_message() {
     assert_eq!(&body[..], b"hello");
 }
 
-#[tokio::test]
-async fn echo_without_message_returns_fallback() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn echo_without_message_returns_fallback(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(Request::builder().uri("/echo").body(Body::empty()).unwrap())
         .await
@@ -110,9 +111,9 @@ async fn echo_without_message_returns_fallback() {
     assert_eq!(&body[..], b"No message provided!");
 }
 
-#[tokio::test]
-async fn products_returns_json_list() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn products_returns_json_list(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -141,9 +142,9 @@ async fn products_returns_json_list() {
     }
 }
 
-#[tokio::test]
-async fn product_id_returns_one_product() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn product_id_returns_one_product(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -165,9 +166,9 @@ async fn product_id_returns_one_product() {
     assert_eq!(product["price_cents"], 4999);
 }
 
-#[tokio::test]
-async fn unknown_product_id_returns_404() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn unknown_product_id_returns_404(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
@@ -181,9 +182,9 @@ async fn unknown_product_id_returns_404() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
-async fn non_numeric_product_id_returns_400() {
-    let app = create_router();
+#[sqlx::test(migrations = "./migrations")]
+async fn non_numeric_product_id_returns_400(pool: PgPool) {
+    let app = create_router(pool);
     let response = app
         .oneshot(
             Request::builder()
