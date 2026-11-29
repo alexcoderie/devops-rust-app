@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use axum::{Router, body::Body, extract::Query, http::Request, routing::get};
+use sqlx::PgPool;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
-pub fn create_router() -> Router {
+pub fn create_router(pool: PgPool) -> Router {
     use super::products;
 
     Router::new()
@@ -25,6 +26,7 @@ pub fn create_router() -> Router {
                 })
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
+        .with_state(pool)
 }
 
 async fn root() -> &'static str {
