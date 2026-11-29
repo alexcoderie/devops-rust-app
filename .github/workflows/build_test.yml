@@ -42,6 +42,24 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # A throwaway Postgres that lives only for this job. Tests run against THIS,
+    # never against the real (Neon) database. The password is not a secret: the
+    # server is reachable only from inside this job and is deleted when it ends.
+    # Keep the major version the same as the one your Neon project runs.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
         with:

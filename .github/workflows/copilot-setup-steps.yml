@@ -21,6 +21,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    # A throwaway Postgres so the agent can run the database tests. It is NOT the
+    # real database: the real DATABASE_URL never goes into the agent's environment.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,4 +42,6 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo fetch --locked
+      # Job-level `env` is ignored by the agent, so the variable is exported here.
+      - run: echo "DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres" >> "$GITHUB_ENV"
 
