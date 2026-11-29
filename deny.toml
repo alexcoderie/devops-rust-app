@@ -15,8 +15,11 @@ ignore = []
 allow = [
     "Apache-2.0",
     "BSD-3-Clause",
+    "CDLA-Permissive-2.0", # webpki-roots (TLS root certificates, data only), via sqlx
+    "ISC",                 # ring, rustls-webpki, untrusted, via sqlx
     "MIT",
     "Unicode-3.0",
+    "Zlib",                # foldhash, via sqlx
 ]
 confidence-threshold = 0.8
 
