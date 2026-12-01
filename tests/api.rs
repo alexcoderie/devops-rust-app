@@ -282,6 +282,59 @@ async fn user_registration_rejects_case_insensitive_duplicate_email(pool: PgPool
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn user_registration_enforces_inclusive_email_and_password_limits(pool: PgPool) {
+    let app = create_router(pool.clone());
+    let too_long_email = format!("{}@x.io", "e".repeat(250));
+    let too_long_email_request = format!(
+        r#"{{"email":"{}","password":"a sufficiently long password"}}"#,
+        too_long_email
+    );
+    let too_long_email_response = post_user(app.clone(), &too_long_email_request).await;
+    assert_eq!(
+        too_long_email_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let too_long_password_request = format!(
+        r#"{{"email":"valid@example.test","password":"{}"}}"#,
+        "p".repeat(129)
+    );
+    let too_long_password_response = post_user(app.clone(), &too_long_password_request).await;
+    assert_eq!(
+        too_long_password_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let max_email = format!("{}@x.io", "e".repeat(249));
+    let max_email_request = format!(
+        r#"{{"email":"{}","password":"{}"}}"#,
+        max_email,
+        "p".repeat(12)
+    );
+    let max_email_response = post_user(app.clone(), &max_email_request).await;
+    assert_eq!(max_email_response.status(), StatusCode::CREATED);
+
+    let max_password_request = format!(
+        r#"{{"email":"password-limit@example.test","password":"{}"}}"#,
+        "p".repeat(128)
+    );
+    let max_password_response = post_user(app, &max_password_request).await;
+    assert_eq!(max_password_response.status(), StatusCode::CREATED);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn invalid_user_registration_requests_are_rejected_without_storage(pool: PgPool) {
     let app = create_router(pool.clone());
     let cases = [
