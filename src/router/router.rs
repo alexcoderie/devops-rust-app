@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use std::collections::HashMap;
 
 use axum::{
@@ -7,15 +9,23 @@ use axum::{
     http::Request,
     routing::{get, post},
 };
+use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
-use super::{AppState, products, users};
+use super::{products, users};
 
-pub fn create_router(pool: sqlx::PgPool) -> Router {
+#[derive(Clone)]
+pub(super) struct AppState {
+    pub(super) pool: PgPool,
+    pub(super) hash_semaphore: Arc<Semaphore>,
+}
+
+pub fn create_router(pool: PgPool) -> Router {
     let state = AppState {
         pool,
-        hash_semaphore: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
+        hash_semaphore: Arc::new(Semaphore::new(2)),
     };
 
     Router::new()

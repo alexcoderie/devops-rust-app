@@ -5,7 +5,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use super::AppState;
+use super::router::AppState;
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Product {

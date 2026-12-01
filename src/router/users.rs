@@ -10,7 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::AppState;
+use super::router::AppState;
 
 #[derive(Deserialize)]
 pub(super) struct RegistrationRequest {
@@ -19,7 +19,7 @@ pub(super) struct RegistrationRequest {
 }
 
 #[derive(Serialize)]
-struct RegistrationResponse {
+pub(super) struct RegistrationResponse {
     id: i64,
     email: String,
 }
@@ -33,7 +33,10 @@ pub async fn create(
         if status == StatusCode::PAYLOAD_TOO_LARGE {
             (StatusCode::PAYLOAD_TOO_LARGE, "Request body too large")
         } else {
-            (StatusCode::UNPROCESSABLE_ENTITY, "Invalid registration data")
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invalid registration data",
+            )
         }
     })?;
 
@@ -69,12 +72,7 @@ pub async fn create(
         .clone()
         .acquire_owned()
         .await
-        .map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Registration failed",
-            )
-        })?;
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Registration failed"))?;
     let password = request.password;
     let password_hash = tokio::task::spawn_blocking(move || {
         let _permit = permit;
@@ -84,18 +82,8 @@ pub async fn create(
             .map(|hash| hash.to_string())
     })
     .await
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Registration failed",
-        )
-    })?
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Registration failed",
-        )
-    })?;
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Registration failed"))?
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Registration failed"))?;
 
     let inserted_id = sqlx::query_scalar::<_, i64>(
         "INSERT INTO users (email, password_hash) VALUES ($1, $2) \
@@ -105,16 +93,14 @@ pub async fn create(
     .bind(password_hash)
     .fetch_optional(&state.pool)
     .await
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Registration failed",
-        )
-    })?;
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Registration failed"))?;
 
     let Some(id) = inserted_id else {
         return Err((StatusCode::CONFLICT, "Account already exists"));
     };
 
-    Ok((StatusCode::CREATED, Json(RegistrationResponse { id, email })))
+    Ok((
+        StatusCode::CREATED,
+        Json(RegistrationResponse { id, email }),
+    ))
 }
