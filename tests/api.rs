@@ -19,6 +19,12 @@ async fn post_user(app: Router, body: &str) -> Response {
     .unwrap()
 }
 
+async fn get_products(app: Router, uri: &str) -> Response {
+    app.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn root_returns_200(pool: PgPool) {
     let app = create_router(pool);
@@ -153,6 +159,68 @@ async fn products_returns_json_list(pool: PgPool) {
         assert!(product["name"].is_string());
         assert!(product["price_cents"].is_u64());
         assert!(ids.insert(product["id"].as_u64().unwrap()));
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn products_support_limit_offset_and_ignore_unknown_parameters(pool: PgPool) {
+    let app = create_router(pool);
+
+    let first_response = get_products(app.clone(), "/products?limit=1").await;
+    assert_eq!(first_response.status(), StatusCode::OK);
+    let first_body = axum::body::to_bytes(first_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let first: serde_json::Value = serde_json::from_slice(&first_body).unwrap();
+    assert_eq!(first.as_array().unwrap().len(), 1);
+    assert_eq!(first[0]["id"], 1);
+
+    let second_response = get_products(app.clone(), "/products?limit=1&offset=1").await;
+    assert_eq!(second_response.status(), StatusCode::OK);
+    let second_body = axum::body::to_bytes(second_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let second: serde_json::Value = serde_json::from_slice(&second_body).unwrap();
+    assert_eq!(second.as_array().unwrap().len(), 1);
+    assert_eq!(second[0]["id"], 2);
+
+    let empty_response = get_products(app.clone(), "/products?offset=100000").await;
+    assert_eq!(empty_response.status(), StatusCode::OK);
+    let empty_body = axum::body::to_bytes(empty_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let empty: serde_json::Value = serde_json::from_slice(&empty_body).unwrap();
+    assert_eq!(empty, serde_json::json!([]));
+
+    let extra_response = get_products(app, "/products?limit=1&extra=ignored").await;
+    assert_eq!(extra_response.status(), StatusCode::OK);
+    let extra_body = axum::body::to_bytes(extra_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let extra: serde_json::Value = serde_json::from_slice(&extra_body).unwrap();
+    assert_eq!(extra.as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn products_reject_invalid_pagination_parameters(pool: PgPool) {
+    let app = create_router(pool);
+
+    for query in [
+        "limit=0",
+        "limit=101",
+        "limit=-1",
+        "limit=abc",
+        "offset=-1",
+        "offset=abc",
+    ] {
+        let response = get_products(app.clone(), &format!("/products?{query}")).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(!body.contains(query.split('=').nth(1).unwrap()));
     }
 }
 
