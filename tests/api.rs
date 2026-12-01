@@ -211,6 +211,7 @@ async fn products_reject_invalid_pagination_parameters(pool: PgPool) {
         "limit=-1",
         "limit=abc",
         "offset=-1",
+        "offset=100001",
         "offset=abc",
     ] {
         let response = get_products(app.clone(), &format!("/products?{query}")).await;
