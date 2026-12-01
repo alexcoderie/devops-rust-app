@@ -1,9 +1,23 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use axum::{Router, http::header::CONTENT_TYPE, response::Response};
 use router::create_router;
 use sqlx::PgPool;
 use std::collections::HashSet;
 use tower::util::ServiceExt;
+
+async fn post_user(app: Router, body: &str) -> Response {
+    app.oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/users")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+}
 
 #[sqlx::test(migrations = "./migrations")]
 async fn root_returns_200(pool: PgPool) {
@@ -196,4 +210,209 @@ async fn non_numeric_product_id_returns_400(pool: PgPool) {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn user_registration_returns_public_fields_and_stores_unique_argon2id_hashes(pool: PgPool) {
+    let app = create_router(pool.clone());
+    let response = post_user(
+        app.clone(),
+        r#"{"email":"  Alice@Example.Test ","password":"a sufficiently long password"}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let response_text = String::from_utf8(body.to_vec()).unwrap();
+    let response_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(response_json["email"], "alice@example.test");
+    assert_eq!(response_json.as_object().unwrap().len(), 2);
+    assert!(response_json.get("password").is_none());
+    assert!(response_json.get("password_hash").is_none());
+    assert!(!response_text.contains("a sufficiently long password"));
+
+    let first_hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE email = $1")
+        .bind("alice@example.test")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(first_hash.starts_with("$argon2id$"));
+    assert_ne!(first_hash, "a sufficiently long password");
+    assert!(!response_text.contains(&first_hash));
+
+    let second_response = post_user(
+        app,
+        r#"{"email":"bob@example.test","password":"a sufficiently long password"}"#,
+    )
+    .await;
+    assert_eq!(second_response.status(), StatusCode::CREATED);
+    let second_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE email = $1")
+            .bind("bob@example.test")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_ne!(first_hash, second_hash);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn user_registration_rejects_case_insensitive_duplicate_email(pool: PgPool) {
+    let app = create_router(pool.clone());
+    let first = post_user(
+        app.clone(),
+        r#"{"email":"A@x.io","password":"a sufficiently long password"}"#,
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let duplicate = post_user(
+        app,
+        r#"{"email":"a@x.io","password":"another sufficiently long password"}"#,
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn user_registration_enforces_inclusive_email_and_password_limits(pool: PgPool) {
+    let app = create_router(pool.clone());
+    let too_long_email = format!("{}@x.io", "e".repeat(250));
+    let too_long_email_request = format!(
+        r#"{{"email":"{}","password":"a sufficiently long password"}}"#,
+        too_long_email
+    );
+    let too_long_email_response = post_user(app.clone(), &too_long_email_request).await;
+    assert_eq!(
+        too_long_email_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let too_long_password_request = format!(
+        r#"{{"email":"valid@example.test","password":"{}"}}"#,
+        "p".repeat(129)
+    );
+    let too_long_password_response = post_user(app.clone(), &too_long_password_request).await;
+    assert_eq!(
+        too_long_password_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let max_email = format!("{}@x.io", "e".repeat(249));
+    let max_email_request = format!(
+        r#"{{"email":"{}","password":"{}"}}"#,
+        max_email,
+        "p".repeat(12)
+    );
+    let max_email_response = post_user(app.clone(), &max_email_request).await;
+    assert_eq!(max_email_response.status(), StatusCode::CREATED);
+
+    let max_password_request = format!(
+        r#"{{"email":"password-limit@example.test","password":"{}"}}"#,
+        "p".repeat(128)
+    );
+    let max_password_response = post_user(app, &max_password_request).await;
+    assert_eq!(max_password_response.status(), StatusCode::CREATED);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn invalid_user_registration_requests_are_rejected_without_storage(pool: PgPool) {
+    let app = create_router(pool.clone());
+    let cases = [
+        r#"{"email":"valid@example.test","password":"short"}"#.to_owned(),
+        format!(
+            r#"{{"email":"valid@example.test","password":"{}"}}"#,
+            "p".repeat(129)
+        ),
+        r#"{"email":"bad email","password":"a sufficiently long password"}"#.to_owned(),
+        r#"{"email":"no-at.example.test","password":"a sufficiently long password"}"#.to_owned(),
+        r#"{"email":"two@@example.test","password":"a sufficiently long password"}"#.to_owned(),
+        r#"{"email":"@example.test","password":"a sufficiently long password"}"#.to_owned(),
+        r#"{"password":"a sufficiently long password"}"#.to_owned(),
+        r#"{"email":"missing-password@example.test"}"#.to_owned(),
+        r#"{"email":"malformed@example.test","password":"a sufficiently long password""#.to_owned(),
+    ];
+
+    for body in cases {
+        let response = post_user(app.clone(), &body).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let response_body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let response_text = String::from_utf8(response_body.to_vec()).unwrap();
+        assert!(!response_text.contains("valid@example.test"));
+        assert!(!response_text.contains("a sufficiently long password"));
+        assert!(!response_text.contains("bad email"));
+    }
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn user_registration_database_errors_are_generic(pool: PgPool) {
+    pool.close().await;
+    let app = create_router(pool);
+    let response = post_user(
+        app,
+        r#"{"email":"private@example.test","password":"a sufficiently long password"}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let response_text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!response_text.contains("private@example.test"));
+    assert!(!response_text.contains("a sufficiently long password"));
+    assert!(!response_text.contains("argon2"));
+    assert_eq!(response_text, "Registration failed");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn user_registration_rejects_request_bodies_over_4_kb(pool: PgPool) {
+    let app = create_router(pool.clone());
+    let body = format!(
+        r#"{{"email":"large@example.test","password":"{}"}}"#,
+        "p".repeat(4090)
+    );
+    let response = post_user(app, &body).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let response_body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        !String::from_utf8(response_body.to_vec())
+            .unwrap()
+            .contains("large@example.test")
+    );
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

@@ -1,12 +1,32 @@
+use std::sync::Arc;
+
 use std::collections::HashMap;
 
-use axum::{Router, body::Body, extract::Query, http::Request, routing::get};
+use axum::{
+    Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Query},
+    http::Request,
+    routing::{get, post},
+};
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
+use super::{products, users};
+
+#[derive(Clone)]
+pub(super) struct AppState {
+    pub(super) pool: PgPool,
+    pub(super) hash_semaphore: Arc<Semaphore>,
+}
+
 pub fn create_router(pool: PgPool) -> Router {
-    use super::products;
+    let state = AppState {
+        pool,
+        hash_semaphore: Arc::new(Semaphore::new(2)),
+    };
 
     Router::new()
         .route("/", get(root))
@@ -15,6 +35,10 @@ pub fn create_router(pool: PgPool) -> Router {
         .route("/echo", get(echo))
         .route("/products", get(products::list))
         .route("/products/{id}", get(products::get))
+        .route(
+            "/users",
+            post(users::create).layer(DefaultBodyLimit::max(4096)),
+        )
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|request: &Request<Body>| {
@@ -26,7 +50,7 @@ pub fn create_router(pool: PgPool) -> Router {
                 })
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
-        .with_state(pool)
+        .with_state(state)
 }
 
 async fn root() -> &'static str {
